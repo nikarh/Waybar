@@ -47,8 +47,9 @@ class Language : public ALabel, public sigc::trackable {
   void onEvent(const struct Ipc::ipc_response&);
   void onCmd(const struct Ipc::ipc_response&);
 
-  auto set_current_layout(const std::string& current_layout) -> void;
+  auto set_current_layout(const std::string& current_layout) -> bool;
   auto init_layouts_map(const std::vector<std::string>& used_layouts) -> void;
+  auto refresh_layouts(const Json::Value& payload) -> bool;
 
   const static std::string XKB_LAYOUT_NAMES_KEY;
   const static std::string XKB_ACTIVE_LAYOUT_NAME_KEY;

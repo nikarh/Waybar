@@ -52,26 +52,9 @@ void Language::onCmd(const struct Ipc::ipc_response& res) {
 
   try {
     std::lock_guard<std::mutex> lock(mutex_);
-    auto payload = parser_.parse(res.payload);
-    std::vector<std::string> used_layouts;
-    // Display current layout of a device with a maximum count of layouts, expecting that all will
-    // be OK
-    Json::ArrayIndex max_id = 0, max = 0;
-    for (Json::ArrayIndex i = 0; i < payload.size(); i++) {
-      auto size = payload[i][XKB_LAYOUT_NAMES_KEY].size();
-      if (size > max) {
-        max = size;
-        max_id = i;
-      }
+    if (refresh_layouts(parser_.parse(res.payload))) {
+      dp.emit();
     }
-
-    for (const auto& layout : payload[max_id][XKB_LAYOUT_NAMES_KEY]) {
-      used_layouts.push_back(layout.asString());
-    }
-
-    init_layouts_map(used_layouts);
-    set_current_layout(payload[max_id][XKB_ACTIVE_LAYOUT_NAME_KEY].asString());
-    dp.emit();
   } catch (const std::exception& e) {
     spdlog::error("Language: {}", e.what());
   }
@@ -83,12 +66,33 @@ void Language::onEvent(const struct Ipc::ipc_response& res) {
   }
 
   try {
-    std::lock_guard<std::mutex> lock(mutex_);
-    auto payload = parser_.parse(res.payload)["input"];
-    if (payload["type"].asString() == "keyboard") {
-      set_current_layout(payload[XKB_ACTIVE_LAYOUT_NAME_KEY].asString());
+    bool refresh_state = false;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      auto payload = parser_.parse(res.payload)["input"];
+      if (payload["type"].asString() == "keyboard") {
+        if (payload.isMember(XKB_LAYOUT_NAMES_KEY) && payload[XKB_LAYOUT_NAMES_KEY].isArray() &&
+            !payload[XKB_LAYOUT_NAMES_KEY].empty()) {
+          std::vector<std::string> used_layouts;
+          used_layouts.reserve(payload[XKB_LAYOUT_NAMES_KEY].size());
+          for (const auto& layout : payload[XKB_LAYOUT_NAMES_KEY]) {
+            used_layouts.push_back(layout.asString());
+          }
+          init_layouts_map(used_layouts);
+        }
+
+        if (!set_current_layout(payload[XKB_ACTIVE_LAYOUT_NAME_KEY].asString())) {
+          spdlog::debug("Language: missing layout '{}', refreshing input state",
+                        payload[XKB_ACTIVE_LAYOUT_NAME_KEY].asString());
+          refresh_state = true;
+        } else {
+          dp.emit();
+        }
+      }
     }
-    dp.emit();
+    if (refresh_state) {
+      ipc_.sendCmd(IPC_GET_INPUTS);
+    }
   } catch (const std::exception& e) {
     spdlog::error("Language: {}", e.what());
   }
@@ -124,13 +128,20 @@ auto Language::update() -> void {
   ALabel::update();
 }
 
-auto Language::set_current_layout(const std::string& current_layout) -> void {
+auto Language::set_current_layout(const std::string& current_layout) -> bool {
+  auto layout = layouts_map_.find(current_layout);
+  if (layout == layouts_map_.end()) {
+    return false;
+  }
+
   label_.get_style_context()->remove_class(layout_.short_name);
-  layout_ = layouts_map_[current_layout];
+  layout_ = layout->second;
   label_.get_style_context()->add_class(layout_.short_name);
+  return true;
 }
 
 auto Language::init_layouts_map(const std::vector<std::string>& used_layouts) -> void {
+  layouts_map_.clear();
   std::map<std::string, std::vector<Layout*>> found_by_short_names;
   XKBContext xkb_context;
   auto layout = xkb_context.next_layout();
@@ -177,6 +188,46 @@ auto Language::init_layouts_map(const std::vector<std::string>& used_layouts) ->
       ++number;
     }
   }
+}
+
+auto Language::refresh_layouts(const Json::Value& payload) -> bool {
+  std::vector<std::string> used_layouts;
+  const Json::Value* selected_keyboard = nullptr;
+  Json::ArrayIndex max_layout_count = 0;
+
+  for (Json::ArrayIndex i = 0; i < payload.size(); ++i) {
+    const auto& input = payload[i];
+    if (!input.isObject() || input["type"].asString() != "keyboard" ||
+        !input.isMember(XKB_LAYOUT_NAMES_KEY) || !input[XKB_LAYOUT_NAMES_KEY].isArray()) {
+      continue;
+    }
+
+    const auto layout_count = input[XKB_LAYOUT_NAMES_KEY].size();
+    if (layout_count == 0 || layout_count < max_layout_count) {
+      continue;
+    }
+
+    max_layout_count = layout_count;
+    selected_keyboard = &input;
+  }
+
+  if (selected_keyboard == nullptr) {
+    spdlog::debug("Language: no keyboard layouts reported by sway, keeping previous state");
+    return false;
+  }
+
+  used_layouts.reserve((*selected_keyboard)[XKB_LAYOUT_NAMES_KEY].size());
+  for (const auto& layout : (*selected_keyboard)[XKB_LAYOUT_NAMES_KEY]) {
+    used_layouts.push_back(layout.asString());
+  }
+
+  init_layouts_map(used_layouts);
+  if (!set_current_layout((*selected_keyboard)[XKB_ACTIVE_LAYOUT_NAME_KEY].asString())) {
+    spdlog::warn("Language: active layout '{}' is not present in the layout map",
+                 (*selected_keyboard)[XKB_ACTIVE_LAYOUT_NAME_KEY].asString());
+  }
+
+  return true;
 }
 
 Language::XKBContext::XKBContext() {
