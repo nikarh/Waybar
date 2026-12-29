@@ -1,6 +1,7 @@
 #include "modules/sni/item.hpp"
 
 #include <fcntl.h>
+#include <gdk/gdkwayland.h>
 #include <gdkmm/general.h>
 #include <giomm/memoryinputstream.h>
 #include <giomm/unixinputstream.h>
@@ -26,6 +27,7 @@
 #include "util/format.hpp"  // IWYU pragma: keep
 #include "util/gtk_icon.hpp"
 #include "util/tooltip.hpp"
+#include "util/xdg_activation.hpp"
 
 template <>
 struct fmt::formatter<Glib::VariantBase> : formatter<std::string> {
@@ -844,6 +846,8 @@ void Item::makeMenu() {
       }
       gtk_menu = Glib::wrap(GTK_MENU(dbus_menu));
       gtk_menu->attach_to_widget(event_box);
+      gtk_menu->signal_button_press_event().connect(sigc::mem_fun(*this, &Item::handleMenuPress),
+                                                    false);
     }
   }
   // Manually reset prelight to make sure the tray item doesn't stay in a hover state even though
@@ -859,6 +863,33 @@ bool Item::hasMenuLayout() const {
   return client != nullptr && dbusmenu_client_get_root(DBUSMENU_CLIENT(client)) != nullptr;
 }
 
+void Item::provideActivationToken(const std::string& token) {
+  if (!token.empty()) {
+    // The reply is ignored: it is an error from every item that doesn't know this KDE extension
+    proxy_->call("ProvideXdgActivationToken", Glib::VariantContainerBase::create_tuple(
+                                                  Glib::Variant<Glib::ustring>::create(token)));
+  }
+}
+
+void Item::sendClick(const std::string& token, const Glib::ustring& method,
+                     const Glib::VariantContainerBase& parameters) {
+  // D-Bus keeps the order of the two calls, so there is no need to wait for the first one
+  provideActivationToken(token);
+  proxy_->call(method, parameters);
+}
+
+// libdbusmenu sends the click on a menu entry by itself when the button is released, and it can't
+// be held back. A token requested on the press is normally there before that. GTK passes the
+// presses in submenus on to this menu.
+bool Item::handleMenuPress(GdkEventButton* ev) {
+  if (ev->window != nullptr) {
+    util::XdgActivation::inst().requestToken(
+        ev, gdk_wayland_window_get_wl_surface(gdk_window_get_toplevel(ev->window)),
+        sigc::mem_fun(*this, &Item::provideActivationToken));
+  }
+  return false;
+}
+
 bool Item::handleClick(GdkEventButton* const& ev) {
   if (!proxy_) {
     return false;
@@ -866,6 +897,11 @@ bool Item::handleClick(GdkEventButton* const& ev) {
   auto parameters = Glib::VariantContainerBase::create_tuple(
       {Glib::Variant<int>::create(ev->x_root + bar_.x_global),
        Glib::Variant<int>::create(ev->y_root + bar_.y_global)});
+  // The click follows once there is a token for it, or none to be had
+  auto send_click = [&](const Glib::ustring& method) {
+    util::XdgActivation::inst().requestToken(
+        ev, bar_.surface, sigc::bind(sigc::mem_fun(*this, &Item::sendClick), method, parameters));
+  };
   if ((ev->button == 1 && item_is_menu) || ev->button == 3) {
     makeMenu();
     // Some items advertise a Menu path without serving com.canonical.dbusmenu (e.g. Steam), so
@@ -879,14 +915,14 @@ bool Item::handleClick(GdkEventButton* const& ev) {
 #endif
       return true;
     } else {
-      proxy_->call("ContextMenu", parameters);
+      send_click("ContextMenu");
       return true;
     }
   } else if (ev->button == 1) {
-    proxy_->call("Activate", parameters);
+    send_click("Activate");
     return true;
   } else if (ev->button == 2) {
-    proxy_->call("SecondaryActivate", parameters);
+    send_click("SecondaryActivate");
     return true;
   }
   return false;

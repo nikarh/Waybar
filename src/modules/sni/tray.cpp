@@ -5,6 +5,7 @@
 #include <algorithm>
 
 #include "modules/sni/icon_manager.hpp"
+#include "util/xdg_activation.hpp"
 
 namespace waybar::modules::SNI {
 
@@ -39,6 +40,8 @@ Tray::Tray(const std::string& id, const Bar& bar, const Json::Value& config)
             std::bind(&Tray::onAdd, this, std::placeholders::_1),
             std::bind(&Tray::onRemove, this, std::placeholders::_1),
             std::bind(&Tray::reorderBox, this), std::bind(&Tray::queueUpdate, this)) {
+  // Clicks need it to have seen the button press already
+  util::XdgActivation::inst();
   box_.set_name("tray");
   event_box_.add(box_);
   if (!id.empty()) {

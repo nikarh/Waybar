@@ -1,8 +1,10 @@
 // Fake StatusNotifierItem for tray.sh: registers with the running Waybar and answers
-// com.canonical.dbusmenu.GetLayout on /Menu with argv[1] flat entries in one reply.
+// com.canonical.dbusmenu.GetLayout on /Menu with argv[1] flat entries in one reply. With 0 entries
+// it has no menu, and prints the name of each method that a click calls.
 //
 // Build: gcc tray_item.c -o tray_item $(pkg-config --cflags --libs gio-2.0)
 #include <gio/gio.h>
+#include <stdio.h>
 #include <stdlib.h>
 
 static const char* introspection =
@@ -19,6 +21,18 @@ static const char* introspection =
     "      <arg type='u' direction='out'/><arg type='(ia{sv}av)' direction='out'/>"
     "    </method>"
     "  </interface>"
+    "  <interface name='org.kde.StatusNotifierItem'>"
+    "    <method name='ProvideXdgActivationToken'><arg type='s' direction='in'/></method>"
+    "    <method name='Activate'>"
+    "      <arg type='i' direction='in'/><arg type='i' direction='in'/>"
+    "    </method>"
+    "    <method name='SecondaryActivate'>"
+    "      <arg type='i' direction='in'/><arg type='i' direction='in'/>"
+    "    </method>"
+    "    <method name='ContextMenu'>"
+    "      <arg type='i' direction='in'/><arg type='i' direction='in'/>"
+    "    </method>"
+    "  </interface>"
     "</node>";
 
 static int n_entries;
@@ -26,6 +40,19 @@ static int n_entries;
 static void on_method_call(GDBusConnection* bus, const char* sender, const char* path,
                            const char* interface, const char* method, GVariant* arguments,
                            GDBusMethodInvocation* call, gpointer data) {
+  if (g_str_equal(interface, "org.kde.StatusNotifierItem")) {
+    puts(method);
+    fflush(stdout);
+    g_dbus_method_invocation_return_value(call, NULL);
+    return;
+  }
+  if (g_str_equal(method, "GetAll") && n_entries == 0) {
+    g_dbus_method_invocation_return_value(
+        call, g_variant_new_parsed(
+                  "({'Id': <'smoke-tray'>, 'Category': <'ApplicationStatus'>, 'Status': <'Active'>,"
+                  "  'IconName': <'dialog-information'>, 'ItemIsMenu': <false>},)"));
+    return;
+  }
   if (g_str_equal(method, "GetAll")) {
     g_dbus_method_invocation_return_value(
         call, g_variant_new_parsed(
@@ -51,6 +78,8 @@ int main(int argc, char** argv) {
   n_entries = argc > 1 ? atoi(argv[1]) : 10;
 
   g_dbus_connection_register_object(bus, "/StatusNotifierItem", node->interfaces[0], &vtable, NULL,
+                                    NULL, NULL);
+  g_dbus_connection_register_object(bus, "/StatusNotifierItem", node->interfaces[2], &vtable, NULL,
                                     NULL, NULL);
   g_dbus_connection_register_object(bus, "/Menu", node->interfaces[1], &vtable, NULL, NULL, NULL);
   g_dbus_connection_call_sync(bus, "org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",

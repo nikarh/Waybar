@@ -503,7 +503,8 @@ if dbusmenu_gtk.found()
         'src/modules/sni/tray.cpp',
         'src/modules/sni/watcher.cpp',
         'src/modules/sni/host.cpp',
-        'src/modules/sni/item.cpp'
+        'src/modules/sni/item.cpp',
+        'src/util/xdg_activation.cpp',
     )
     man_files += files(
         'man/waybar-tray.5.scd',

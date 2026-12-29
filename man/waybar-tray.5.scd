@@ -97,6 +97,14 @@ might not work for some Electron apps (see https://github.com/electron/electron/
 - *#tray > .active* for icons with status *Active*
 - *#tray > .needs-attention* for icons with status *NeedsAttention*
 
+# WINDOW ACTIVATION
+
+A click on a tray icon or in its menu comes with an XDG activation token, which lets the
+application focus its window. This needs an application that accepts the token
+(*ProvideXdgActivationToken*) and a compositor with the *xdg-activation-v1* protocol. The
+compositor decides what happens to the window: Sway, for example, only marks it as urgent
+unless *focus_on_window_activation* is set to *focus* or *smart*.
+
 # TRAY APPLETS
 
 The following applets are known to work with the *tray* module:

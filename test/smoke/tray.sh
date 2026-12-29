@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tier 4: tray input from session-bus clients. Waybar is the
-# StatusNotifierWatcher, so any client can register items with it.
+# Tier 4: tray input from session-bus clients, and clicks on their icons. Waybar is
+# the StatusNotifierWatcher, so any client can register items with it.
 # Needs a session bus and gcc with gio-2.0 for the fake item (tray_item.c):
 #   dbus-run-session -- test/smoke/tray.sh
 set -euo pipefail
@@ -83,6 +83,32 @@ if ! grep -q "Ignoring the tray menu" "$SMOKE_LOG"; then
 fi
 kill "$ITEM_PID" 2>/dev/null || true
 echo "oversized menu layout refused, main loop stays responsive"
+
+# --- activation tokens -------------------------------------------------------
+# An item gets an XDG activation token for its window before each click.
+CLICK="$(mktemp -d)"
+wayland-scanner client-header "$DIR/wlr-virtual-pointer-unstable-v1.xml" \
+    "$CLICK/wlr-virtual-pointer-unstable-v1-client-protocol.h"
+wayland-scanner private-code "$DIR/wlr-virtual-pointer-unstable-v1.xml" "$CLICK/protocol.c"
+# shellcheck disable=SC2046
+gcc -I"$CLICK" "$DIR/pointer_click.c" "$CLICK/protocol.c" -o "$CLICK/pointer_click" \
+    $(pkg-config --cflags --libs wayland-client)
+wait "$ITEM_PID" 2>/dev/null || true
+"$item" 0 > "$CLICK/calls" &
+ITEM_PID=$!
+sleep 2
+for button in 0x110 0x112 0x111; do  # left, middle, right
+    "$CLICK/pointer_click" $((WIDTH - 10)) 15 "$WIDTH" "$HEIGHT" "$button"
+done
+sleep 1
+expected="ProvideXdgActivationToken Activate ProvideXdgActivationToken SecondaryActivate"
+expected+=" ProvideXdgActivationToken ContextMenu"
+got="$(xargs < "$CLICK/calls")"
+if [ "$got" != "$expected" ]; then
+    echo "::error::clicks on the tray icon: expected '$expected', got '$got'"; fail=1
+fi
+kill "$ITEM_PID" 2>/dev/null || true
+echo "tray clicks come with an activation token"
 
 smoke::assert_clean_exit || fail=1
 [ "$fail" = 0 ] || { echo "::error::tray tier failed"; exit 1; }

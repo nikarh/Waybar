@@ -100,6 +100,10 @@ class Item : public sigc::trackable {
   void makeMenu();
   bool hasMenuLayout() const;
   bool handleClick(GdkEventButton* const& /*ev*/);
+  bool handleMenuPress(GdkEventButton* ev);
+  void provideActivationToken(const std::string& token);
+  void sendClick(const std::string& token, const Glib::ustring& method,
+                 const Glib::VariantContainerBase& parameters);
   bool handleScroll(GdkEventScroll* const&);
   bool handleMouseEnter(GdkEventCrossing* const&);
   bool handleMouseLeave(GdkEventCrossing* const&);
